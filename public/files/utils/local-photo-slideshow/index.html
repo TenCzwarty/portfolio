@@ -127,18 +127,19 @@
         }
 
         const files = Array.from(event.target.files).filter((f) => {
-          if (!f.type.startsWith("image/")) return false;
+          if (!f.type.startsWith("image/") && !f.type.startsWith("video/")) return false;
           if (ignoreRegex && ignoreRegex.test(f.webkitRelativePath)) return false;
           return true;
         });
 
         if (files.length === 0) {
-          return alert("no images found in folder");
+          return alert("no images or videos found in folder");
         }
 
         photos = files.map((file) => ({
           name: file.name,
           url: URL.createObjectURL(file),
+          isVideo: file.type.startsWith("video/"),
         }));
 
         shuffleArray(photos);
@@ -168,7 +169,7 @@
         showPhoto();
 
         const nextIndex = (index + 1) % photos.length;
-        preloadedImage = preloadImage(photos[nextIndex].url);
+        preloadedImage = photos[nextIndex].isVideo ? null : preloadImage(photos[nextIndex].url);
       }
 
       function prevPhoto() {
@@ -190,10 +191,63 @@
         });
       }
 
-      async function showPhoto() {
-        const { url, name } = photos[index];
+      // swaps the slot element for an <img> or a muted, looping <video> (gif-like)
+      function prepareSlot(slotId, isVideo) {
+        const nodeCurrent = document.getElementById(slotId);
+        const tag = isVideo ? "VIDEO" : "IMG";
 
-        await (preloadedImage || preloadImage(url));
+        if (nodeCurrent.tagName === tag) return nodeCurrent;
+
+        const nodeNew = document.createElement(tag);
+
+        nodeNew.id = slotId;
+        nodeNew.className = "photo";
+
+        if (isVideo) {
+          nodeNew.muted = true;
+          nodeNew.loop = true;
+          nodeNew.playsInline = true;
+          nodeNew.autoplay = true;
+          nodeNew.setAttribute("muted", "");
+        } else {
+          nodeNew.alt = "";
+        }
+
+        nodeCurrent.replaceWith(nodeNew);
+
+        return nodeNew;
+      }
+
+      function loadVideo(nodeVideo, url) {
+        return new Promise((resolve) => {
+          const done = () => {
+            clearTimeout(timeout);
+            nodeVideo.removeEventListener("loadeddata", done);
+            nodeVideo.removeEventListener("error", done);
+            resolve();
+          };
+          const timeout = setTimeout(done, 3000);
+
+          nodeVideo.addEventListener("loadeddata", done);
+          nodeVideo.addEventListener("error", done);
+          nodeVideo.src = url;
+        });
+      }
+
+      async function showPhoto() {
+        const { url, name, isVideo } = photos[index];
+        const nextSlotId = `photo${currentImageNumber === 1 ? 2 : 1}`;
+        const nodeNextImage = prepareSlot(nextSlotId, isVideo);
+
+        if (isVideo) {
+          nodeNextImage.style.transition = "none";
+          nodeNextImage.style.opacity = "0";
+          await loadVideo(nodeNextImage, url);
+          nodeNextImage.currentTime = 0;
+          nodeNextImage.play().catch(() => {});
+        } else {
+          await (preloadedImage || preloadImage(url));
+        }
 
         const zoom = Math.random() > 0.5 ? 1.1 : 0.95;
         const offsetX = (Math.random() - 0.5) * 2;
@@ -201,9 +255,8 @@
         const randomDirection = `scale(${zoom}) translate(calc(-50% + ${offsetX}%), calc(-50% + ${offsetY}%))`;
 
         const nodeActiveImage = document.getElementById(`photo${currentImageNumber}`);
-        const nodeNextImage = document.getElementById(`photo${currentImageNumber === 1 ? 2 : 1}`);
 
-        nodeNextImage.src = url;
+        if (!isVideo) nodeNextImage.src = url;
         nodeNextImage.style.transition = "none";
         nodeNextImage.style.opacity = "0";
         nodeNextImage.style.transform = "translate(-50%, -50%) scale(1)";
@@ -213,6 +266,16 @@
         nodeNextImage.style.transform = randomDirection;
 
         nodeActiveImage.style.opacity = "0";
+
+        if (nodeActiveImage.tagName === "VIDEO") {
+          // stop the faded-out video once the crossfade is over
+          setTimeout(() => {
+            if (nodeActiveImage.isConnected && nodeActiveImage.style.opacity === "0") {
+              nodeActiveImage.pause();
+            }
+          }, 1600);
+        }
+
         currentImageNumber = currentImageNumber === 1 ? 2 : 1;
         nodeCaption.textContent = name;
 
@@ -230,6 +293,9 @@
           nodeProgressBar.style.transition = "none";
 
           clearInterval(slideshowTimer);
+
+          const nodeActive = document.getElementById(`photo${currentImageNumber}`);
+          if (nodeActive.tagName === "VIDEO") nodeActive.pause();
         } else {
           isPaused = false;
 
